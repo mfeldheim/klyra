@@ -11,6 +11,10 @@ spec:
   template:
     metadata:
       labels: {{ include "klyra.labels" . | nindent 8 }}
+      annotations:
+        # Klyra reads its config only at start: a changed monitor list rolls the pods.
+        # Not the state ConfigMap, which Klyra itself writes at runtime.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap-config.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ include "klyra.name" . }}
       securityContext:
