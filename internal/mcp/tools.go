@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/mfeldheim/klyra/internal/config"
 	"github.com/mfeldheim/klyra/internal/diagnostics"
@@ -130,22 +133,72 @@ func klyraTools(d Deps) []Tool {
 		tools = append(tools,
 			Tool{
 				Name:        "klyra_list_incidents",
-				Description: "List recent klyra incidents (newest first) with monitor, fired/resolved time and status.",
-				InputSchema: emptySchema(),
-				Call: func(ctx context.Context, _ json.RawMessage) (string, bool) {
+				Description: "List klyra incidents in a time window (newest first, default last 24h). Always includes currently active incidents.",
+				InputSchema: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"since": map[string]any{
+							"type":        "string",
+							"description": "Start of time window as duration (e.g. '24h', '7d', '30m') or RFC3339 timestamp. Defaults to '24h'.",
+						},
+						"until": map[string]any{
+							"type":        "string",
+							"description": "Optional end of time window as RFC3339 timestamp. Defaults to now.",
+						},
+					},
+				},
+				Call: func(ctx context.Context, args json.RawMessage) (string, bool) {
+					var p struct {
+						Since string `json:"since"`
+						Until string `json:"until"`
+					}
+					if len(args) > 0 {
+						if err := json.Unmarshal(args, &p); err != nil {
+							return "invalid arguments: " + err.Error(), true
+						}
+					}
+
+					now := time.Now().UTC()
+					until := now
+					if strings.TrimSpace(p.Until) != "" {
+						t, err := time.Parse(time.RFC3339, strings.TrimSpace(p.Until))
+						if err != nil {
+							return fmt.Sprintf("invalid until timestamp %q: %v", p.Until, err), true
+						}
+						until = t.UTC()
+					}
+
+					sinceStr := strings.TrimSpace(p.Since)
+					if sinceStr == "" {
+						sinceStr = "24h"
+					}
+					since, err := parseSince(sinceStr, until)
+					if err != nil {
+						return fmt.Sprintf("invalid since %q: %v", sinceStr, err), true
+					}
+
 					idx, err := d.Incidents.ListIncidents(ctx)
 					if err != nil {
 						return "failed to list incidents: " + err.Error(), true
 					}
-					incs := idx.Incidents
-					sort.SliceStable(incs, func(i, j int) bool {
-						return incs[i].FiredAt.After(incs[j].FiredAt)
-					})
-					const limit = 50
-					if len(incs) > limit {
-						incs = incs[:limit]
+
+					filtered := make([]incident.IncidentSummary, 0, len(idx.Incidents))
+					for _, inc := range idx.Incidents {
+						active := inc.Status != "resolved"
+						inWindow := (!inc.FiredAt.Before(since) && !inc.FiredAt.After(until)) ||
+							(inc.ResolvedAt != nil && !inc.ResolvedAt.Before(since) && !inc.ResolvedAt.After(until))
+						if active || inWindow {
+							filtered = append(filtered, inc)
+						}
 					}
-					return jsonText(map[string]any{"incidents": incs})
+					sort.SliceStable(filtered, func(i, j int) bool {
+						return filtered[i].FiredAt.After(filtered[j].FiredAt)
+					})
+					return jsonText(map[string]any{
+						"since":     since.Format(time.RFC3339),
+						"until":     until.Format(time.RFC3339),
+						"incidents": filtered,
+					})
 				},
 			},
 			Tool{
@@ -180,4 +233,23 @@ func klyraTools(d Deps) []Tool {
 	}
 
 	return tools
+}
+
+// parseSince parses either an RFC3339 timestamp, a Go duration (e.g. "24h"),
+// or a day shorthand (e.g. "7d") relative to ref.
+func parseSince(s string, ref time.Time) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UTC(), nil
+	}
+	if strings.HasSuffix(s, "d") {
+		days, err := strconv.Atoi(strings.TrimSuffix(s, "d"))
+		if err == nil && days > 0 {
+			return ref.Add(-time.Duration(days) * 24 * time.Hour), nil
+		}
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return time.Time{}, fmt.Errorf("expected positive duration (e.g. 24h, 7d) or RFC3339 timestamp")
+	}
+	return ref.Add(-d), nil
 }
