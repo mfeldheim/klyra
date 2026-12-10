@@ -10,8 +10,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // ProtocolVersion is the MCP protocol version this server implements.
@@ -239,7 +241,14 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *rp
 		return nil, &rpcError{Code: -32602, Message: "unknown tool: " + p.Name}
 	}
 
+	start := time.Now()
 	text, isErr := tool.Call(ctx, p.Arguments)
+	dur := time.Since(start).Round(time.Millisecond)
+	if isErr {
+		log.Printf("mcp: tool %q failed in %s", p.Name, dur)
+	} else {
+		log.Printf("mcp: tool %q ok in %s (%d bytes)", p.Name, dur, len(text))
+	}
 	if text == "" {
 		text = "(no output)"
 	}
