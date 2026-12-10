@@ -26,3 +26,6 @@ namespace: ""  # defaults to release namespace
 serviceAccount:
   annotations: {}  # e.g. eks.amazonaws.com/role-arn for IRSA
 
+env: []
+envFrom: []
+

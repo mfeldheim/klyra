@@ -69,7 +69,12 @@ func (s *Server) Handler() http.Handler {
 
 	// MCP server (Streamable HTTP) for external diagnostic tools.
 	if s.handlers.mcp != nil {
-		mux.Handle("/mcp", s.handlers.mcp)
+		if s.handlers.mcpAuth != nil {
+			s.handlers.mcpAuth.RegisterRoutes(mux)
+			mux.Handle("/mcp", s.handlers.mcpAuth.Wrap(s.handlers.mcp))
+		} else {
+			mux.Handle("/mcp", s.handlers.mcp)
+		}
 	}
 
 	if s.uiFS != nil {

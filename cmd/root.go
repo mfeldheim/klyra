@@ -33,6 +33,7 @@ import (
 	"github.com/mfeldheim/klyra/internal/incident"
 	"github.com/mfeldheim/klyra/internal/leader"
 	"github.com/mfeldheim/klyra/internal/mcp"
+	"github.com/mfeldheim/klyra/internal/mcpauth"
 	"github.com/mfeldheim/klyra/internal/server"
 	"github.com/mfeldheim/klyra/internal/state"
 )
@@ -120,6 +121,26 @@ func run(cmd *cobra.Command, args []string) error {
 		Config:    cfg,
 		Incidents: incStore,
 	})))
+
+	if cfg.MCPOAuth != nil {
+		secret := cfg.MCPOAuth.SigningSecret
+		if secret == "" {
+			secret = os.Getenv("KLYRA_MCP_OAUTH_SECRET")
+		}
+		authProvider, err := mcpauth.New(mcpauth.Config{
+			PublicOrigin:     cfg.MCPOAuth.PublicOrigin,
+			SigningSecret:    secret,
+			ResourceName:     "Klyra",
+			AccessTeamDomain: cfg.MCPOAuth.AccessTeamDomain,
+			AccessAUD:        cfg.MCPOAuth.AccessAUD,
+			StaticTokens:     cfg.MCPOAuth.StaticTokens,
+		})
+		if err != nil {
+			return fmt.Errorf("mcp_oauth: %w", err)
+		}
+		h.SetMCPAuth(authProvider)
+		log.Printf("mcp: OAuth 2.1 enabled for %s", cfg.MCPOAuth.PublicOrigin)
+	}
 
 	srv := server.New(h, server.UIFileSystem())
 	serverErr := make(chan error, 1)

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/mfeldheim/klyra/internal/config"
 	"github.com/mfeldheim/klyra/internal/incident"
+	"github.com/mfeldheim/klyra/internal/mcpauth"
 	"github.com/mfeldheim/klyra/internal/state"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,6 +26,7 @@ type Handlers struct {
 	incStr    incident.Store       // nil if incidents not configured; used for list/get
 	k8sClient kubernetes.Interface // optional; required for workload log streaming
 	mcp       http.Handler         // optional; MCP server mounted at /mcp
+	mcpAuth   *mcpauth.Provider    // optional; OAuth 2.1 protection for /mcp
 }
 
 // NewHandlers creates a new Handlers instance.
@@ -41,6 +43,11 @@ func (h *Handlers) SetIncidentManager(mgr *incident.Manager, store incident.Stor
 // SetMCPHandler wires the MCP server handler into the handlers.
 func (h *Handlers) SetMCPHandler(handler http.Handler) {
 	h.mcp = handler
+}
+
+// SetMCPAuth wires OAuth 2.1 protection and discovery endpoints for /mcp.
+func (h *Handlers) SetMCPAuth(provider *mcpauth.Provider) {
+	h.mcpAuth = provider
 }
 
 // SetK8sClient wires a Kubernetes client into handlers that need cluster reads.

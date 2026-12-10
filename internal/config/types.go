@@ -9,6 +9,17 @@ type Config struct {
 	Monitors  []MonitorConfig  `yaml:"monitors"  json:"monitors"`
 	Actions   []ActionConfig   `yaml:"actions"   json:"actions"`
 	Incidents *IncidentsConfig `yaml:"incidents" json:"incidents,omitempty"`
+	MCPOAuth  *MCPOAuthConfig  `yaml:"mcp_oauth" json:"mcpOAuth,omitempty"`
+}
+
+// MCPOAuthConfig configures OAuth 2.1 + RFC 9728 Protected Resource Metadata
+// for Klyra's remote MCP server. Secrets are omitted from /api/config JSON.
+type MCPOAuthConfig struct {
+	PublicOrigin     string   `yaml:"public_origin"      json:"publicOrigin"`
+	SigningSecret    string   `yaml:"signing_secret"     json:"-"`
+	AccessTeamDomain string   `yaml:"access_team_domain" json:"accessTeamDomain,omitempty"`
+	AccessAUD        string   `yaml:"access_aud"         json:"accessAud,omitempty"`
+	StaticTokens     []string `yaml:"static_tokens"      json:"-"`
 }
 
 type IncidentsConfig struct {
