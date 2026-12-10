@@ -7,11 +7,17 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
+
+// indexRetention is the rolling window kept in index.json for resolved incidents.
+// Active incidents are always retained regardless of age. Individual incident
+// objects in S3 are not deleted.
+const indexRetention = 28 * 24 * time.Hour
 
 // Store is the persistence interface for incidents.
 type Store interface {
@@ -40,6 +46,7 @@ type S3Store struct {
 	client s3API
 	bucket string
 	prefix string // e.g. "incidents/"
+	now    func() time.Time
 }
 
 // NewS3Store creates an S3Store. prefix should end with "/" or be empty.
@@ -47,7 +54,7 @@ func NewS3Store(client s3API, bucket, prefix string) *S3Store {
 	if prefix != "" && !strings.HasSuffix(prefix, "/") {
 		prefix += "/"
 	}
-	return &S3Store{client: client, bucket: bucket, prefix: prefix}
+	return &S3Store{client: client, bucket: bucket, prefix: prefix, now: time.Now}
 }
 
 func (s *S3Store) metaKey(id string) string {
@@ -167,11 +174,32 @@ func (s *S3Store) UpdateIndex(ctx context.Context, summary IncidentSummary) erro
 		// Prepend so newest is first
 		idx.Incidents = append([]IncidentSummary{summary}, idx.Incidents...)
 	}
+	idx.Incidents = pruneIndex(idx.Incidents, s.now().UTC().Add(-indexRetention))
 	data, err := json.Marshal(idx)
 	if err != nil {
 		return fmt.Errorf("marshal index: %w", err)
 	}
 	return s.put(ctx, s.indexKey(), "application/json", data)
+}
+
+// pruneIndex drops resolved incidents whose reference time (ResolvedAt if set,
+// otherwise FiredAt) is older than cutoff. Active incidents are always kept.
+func pruneIndex(incidents []IncidentSummary, cutoff time.Time) []IncidentSummary {
+	kept := make([]IncidentSummary, 0, len(incidents))
+	for _, inc := range incidents {
+		if inc.Status != StatusResolved {
+			kept = append(kept, inc)
+			continue
+		}
+		ref := inc.FiredAt
+		if inc.ResolvedAt != nil {
+			ref = *inc.ResolvedAt
+		}
+		if !ref.Before(cutoff) {
+			kept = append(kept, inc)
+		}
+	}
+	return kept
 }
 
 // isNotFound checks if err wraps a specific S3 not-found error type.

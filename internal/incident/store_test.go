@@ -121,3 +121,82 @@ func TestListAndUpdateIndex(t *testing.T) {
 		t.Error("expected updated incident summary")
 	}
 }
+
+func TestUpdateIndexPrunesOlderThanFourWeeks(t *testing.T) {
+	store, _ := newTestStore()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return now }
+	ctx := context.Background()
+
+	oldResolvedAt := now.Add(-29 * 24 * time.Hour)
+	recentResolvedAt := now.Add(-27 * 24 * time.Hour)
+	longRunningResolvedAt := now.Add(-2 * 24 * time.Hour)
+
+	entries := []IncidentSummary{
+		// Resolved 29d ago -> should be pruned.
+		{
+			ID:          "inc-old-resolved",
+			MonitorName: "m1",
+			FiredAt:     now.Add(-30 * 24 * time.Hour),
+			ResolvedAt:  &oldResolvedAt,
+			Status:      StatusResolved,
+		},
+		// Resolved without ResolvedAt, fired 30d ago -> should be pruned.
+		{
+			ID:          "inc-old-resolved-nil",
+			MonitorName: "m1",
+			FiredAt:     now.Add(-30 * 24 * time.Hour),
+			Status:      StatusResolved,
+		},
+		// Active incident fired 40d ago -> must be kept.
+		{
+			ID:          "inc-old-active",
+			MonitorName: "m2",
+			FiredAt:     now.Add(-40 * 24 * time.Hour),
+			Status:      StatusActive,
+		},
+		// Fired 35d ago but resolved 2d ago -> must be kept (ResolvedAt within 4w).
+		{
+			ID:          "inc-long-running-recent-resolve",
+			MonitorName: "m3",
+			FiredAt:     now.Add(-35 * 24 * time.Hour),
+			ResolvedAt:  &longRunningResolvedAt,
+			Status:      StatusResolved,
+		},
+		// Resolved 27d ago -> must be kept.
+		{
+			ID:          "inc-recent-resolved",
+			MonitorName: "m4",
+			FiredAt:     now.Add(-27*24*time.Hour - time.Hour),
+			ResolvedAt:  &recentResolvedAt,
+			Status:      StatusResolved,
+		},
+	}
+
+	for _, e := range entries {
+		if err := store.UpdateIndex(ctx, e); err != nil {
+			t.Fatalf("UpdateIndex(%s): %v", e.ID, err)
+		}
+	}
+
+	idx, err := store.ListIncidents(ctx)
+	if err != nil {
+		t.Fatalf("ListIncidents: %v", err)
+	}
+
+	got := make(map[string]bool, len(idx.Incidents))
+	for _, inc := range idx.Incidents {
+		got[inc.ID] = true
+	}
+
+	for _, want := range []string{"inc-old-active", "inc-long-running-recent-resolve", "inc-recent-resolved"} {
+		if !got[want] {
+			t.Errorf("expected %s to be retained, got %+v", want, idx.Incidents)
+		}
+	}
+	for _, dropped := range []string{"inc-old-resolved", "inc-old-resolved-nil"} {
+		if got[dropped] {
+			t.Errorf("expected %s to be pruned, got %+v", dropped, idx.Incidents)
+		}
+	}
+}
